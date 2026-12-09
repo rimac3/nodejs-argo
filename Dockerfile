@@ -1,15 +1,10 @@
-FROM node:alpine3.22
+FROM node:24-alpine
 
-WORKDIR /tmp
+WORKDIR /app
+COPY . .
 
-COPY index.js index.html package.json ./
+RUN apk add --no-cache openssl curl gcompat iproute2 coreutils bash \
+    && npm install --omit=dev
 
-EXPOSE 3000/tcp
-
-RUN apk update && apk upgrade &&\
-    apk add --no-cache openssl curl gcompat iproute2 coreutils &&\
-    apk add --no-cache bash &&\
-    chmod +x index.js &&\
-    npm install
-
+EXPOSE 3000
 CMD ["node", "index.js"]
