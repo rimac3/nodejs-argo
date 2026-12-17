@@ -13,7 +13,7 @@ const exec = promisify(execCommand);
 const UPLOAD_URL = process.env.UPLOAD_URL || '';      // 节点或订阅自动上传地址,需填写部署Merge-sub项目后的首页地址,例如：https://merge.xxx.com
 const PROJECT_URL = process.env.PROJECT_URL || '';    // 需要上传订阅或保活时需填写项目分配的url,例如：https://google.com
 const AUTO_ACCESS = process.env.AUTO_ACCESS || false; // false关闭自动保活，true开启,需同时填写PROJECT_URL变量
-const FILE_PATH = process.env.FILE_PATH || '.npm';    // 运行目录,sub节点文件保存目录
+let FILE_PATH = process.env.FILE_PATH || '.npm';      // 运行目录,sub节点文件保存目录（启动时会自动选择一个可写目录）
 const SUB_PATH = process.env.SUB_PATH || 'sub';       // 订阅路径
 const PORT = process.env.SERVER_PORT || process.env.PORT || 3000;        // http服务订阅端口
 const UUID = process.env.UUID || '9afd1229-b893-40c1-84dd-51e7ce204913'; // 使用哪吒v1,在不同的平台运行需修改UUID,否则会覆盖
@@ -45,10 +45,38 @@ function alwaysLog(msg) {
 }
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// 创建运行文件夹
-if (!fs.existsSync(FILE_PATH)) {
-  fs.mkdirSync(FILE_PATH, { recursive: true });
+// 创建运行文件夹：依次尝试多个候选目录，选第一个真正可写的，避免平台工作目录缺失/只读导致崩溃
+function pickWorkDir() {
+  const candidates = [
+    process.env.FILE_PATH,
+    path.join(__dirname, '.npm'),
+    path.join(os.tmpdir(), '.npm'),
+    '/tmp/.npm',
+    '/dev/shm/.npm',
+    path.join(os.homedir() || '/', '.npm-argo'),
+  ].filter(Boolean);
+
+  for (const c of candidates) {
+    try {
+      const abs = path.isAbsolute(c) ? c : path.resolve(c); // 工作目录丢失时 resolve 会抛错，进入下一个候选
+      fs.mkdirSync(abs, { recursive: true });
+      const probe = path.join(abs, '.write_test');
+      fs.writeFileSync(probe, 'ok');
+      fs.unlinkSync(probe);
+      return abs;
+    } catch (e) {
+      alwaysLog(`[init] work dir "${c}" not usable: ${e.code || ''} ${e.message}`);
+    }
+  }
+  try {
+    return fs.mkdtempSync(path.join(os.tmpdir(), 'argo-'));
+  } catch (e) {
+    alwaysLog(`[init] no writable directory found: ${e.message}`);
+    process.exit(1);
+  }
 }
+FILE_PATH = pickWorkDir();
+alwaysLog(`[init] cwd=${(() => { try { return process.cwd(); } catch (e) { return 'UNAVAILABLE(' + e.code + ')'; } })()} __dirname=${__dirname} work dir=${FILE_PATH}`);
 
 // 端口检查
 function isValidPort(port) {
